@@ -24,7 +24,7 @@ Usage:
   python src/gemini_eval.py --mode standalone --n 100
   python src/gemini_eval.py --mode hybrid
   python src/gemini_eval.py --mode cross --n 100
-Options: --model gemini-2.5-flash  --delay 4.5  (seconds between calls)
+Options: --model gemini-flash-latest  --delay 4.5  (seconds between calls)
 """
 import argparse
 import json
@@ -80,31 +80,38 @@ class Gemini:
         from dotenv import load_dotenv
         from google import genai
         from google.genai import types
-        load_dotenv(ROOT / ".env")
+        for envp in (ROOT / ".env", ROOT.parent / "CMPE209FinalProject-main" / "CMPE209FinalProject-main" / ".env",
+                     ROOT.parent / "CMPE209FinalProject-main" / ".env"):
+            if envp.exists():
+                load_dotenv(envp)
+                break
         key = os.getenv("GEMINI_API_KEY")
         if not key:
             sys.exit("GEMINI_API_KEY not found. Create a .env file in the project root.")
-        self.client, self.types, self.model = genai.Client(api_key=key), types, model
-        self.use_thinking_cfg = True
+        self.client, self.types, self.model = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=60000)), types, model
+        self.use_thinking_cfg = not model.startswith("gemini-3")
 
     def ask(self, row):
         prompt = PROMPT.format(subject=row["subject"], sender=row.get("sender", ""),
                                body=str(row["body"])[:4000])
-        kw = dict(max_output_tokens=512, temperature=0, response_mime_type="application/json")
+        kw = dict(max_output_tokens=2048, response_mime_type="application/json")
         if self.use_thinking_cfg:
             kw["thinking_config"] = self.types.ThinkingConfig(thinking_budget=0)
         try:
             resp = self.client.models.generate_content(
                 model=self.model, contents=prompt, config=self.types.GenerateContentConfig(**kw))
-        except Exception as e:  # older models do not accept a thinking config
-            if self.use_thinking_cfg and "thinking" in str(e).lower():
+        except Exception as e:  # newer models may reject the thinking setting
+            if self.use_thinking_cfg and ("thinking" in str(e).lower() or "INVALID_ARGUMENT" in str(e)):
                 self.use_thinking_cfg = False
                 return self.ask(row)
             raise
+        if not getattr(self, "printed", False):
+            print("Model answering:", getattr(resp, "model_version", None) or self.model)
+            self.printed = True
         return resp.text
 
 
-def classify(rows, llm, delay, split="test", max_retries=5):
+def classify(rows, llm, delay, split="test", max_retries=10):
     cache = load_cache()
     preds = []
     with CACHE.open("a", encoding="utf-8") as f:
@@ -120,7 +127,7 @@ def classify(rows, llm, delay, split="test", max_retries=5):
                         pred, why = 0, "UNPARSEABLE: " + str(raw)[:200]
                         break
                     except Exception as e:
-                        wait = delay * (2 ** attempt) + 5
+                        wait = min(delay * (2 ** attempt) + 5, 60)
                         print(f"  error ({e.__class__.__name__}: {str(e)[:120]}), retrying in {wait:.0f}s")
                         time.sleep(wait)
                 else:
@@ -128,6 +135,8 @@ def classify(rows, llm, delay, split="test", max_retries=5):
                 cache[key] = {"key": key, "pred": pred, "explanation": why}
                 f.write(json.dumps(cache[key]) + "\n")
                 f.flush()
+                if (i + 1) % 10 == 0:
+                    print(f"  {i + 1}/{len(rows)} emails done")
                 time.sleep(delay)
             preds.append(cache[key]["pred"])
             print(f"[{i + 1}/{len(rows)}] label={row['label']} gemini={preds[-1]}")
@@ -139,7 +148,7 @@ def main():
     ap.add_argument("--mode", choices=["standalone", "hybrid", "cross"], required=True)
     ap.add_argument("--n", type=int, default=100, help="sample size for standalone and cross modes")
     ap.add_argument("--low", type=float, default=0.05, help="lower bound of uncertain band")
-    ap.add_argument("--model", default="gemini-2.5-flash")
+    ap.add_argument("--model", default=os.getenv("GEMINI_MODEL", "gemini-flash-latest"))
     ap.add_argument("--delay", type=float, default=4.5)
     args = ap.parse_args()
 

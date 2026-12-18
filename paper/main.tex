@@ -7,6 +7,7 @@
 \usepackage{algpseudocode}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{array}
 \usepackage{multirow}
 \usepackage{xcolor}
 \usepackage{tikz}
@@ -17,6 +18,7 @@
 \input{generated_numbers}
 
 \begin{document}
+\bstctlcite{IEEEexample:BSTcontrol}
 
 \title{HMS-PED: A Hybrid Multi-Stage Phishing Email Detector Adapting the HMS-IDS Framework, with Large Language Model Escalation in a Browser Extension}
 
@@ -36,7 +38,7 @@ Greater Noida, India}
 \maketitle
 
 \begin{abstract}
-Phishing email remains the most common entry point for cyber attacks. Detectors built on large language models (LLMs) can explain their decisions in plain language, but they are slow, costly per message, send email content to a third party, and are rarely evaluated on more than a few hundred emails. We adapt the Hybrid Multi-Stage Intrusion Detection System (HMS-IDS), originally proposed for zero-day attacks in industrial IoT networks, to phishing email detection and integrate it into an existing Gmail browser extension that previously relied on an LLM alone. Stage~1 is a stacking ensemble of Naive Bayes, Decision Tree, $k$-Nearest Neighbours and Logistic Regression over Information-Gain-selected text features and hand-crafted phishing indicators. Stage~2 is the HMS-IDS cluster-labelling $k$-means (CL-$k$-means) anomaly layer, which re-examines emails that Stage~1 considers legitimate. Stage~3 escalates uncertain emails to the Gemini LLM and produces a human-readable explanation. On a stratified 70/15/15 split of \NTotal{} de-duplicated emails from the public Ling and CEAS-2008 corpora, the stacking ensemble reaches \StackAcc\% accuracy (F1 \StackFone, false-positive rate \StackFPR\%). However, when the same pipeline is trained on one corpus and tested on the other, F1 falls to \XCLStackFone{} (CEAS$\rightarrow$Ling), and the CL-$k$-means layer does not recover it. This exposes a generalisation gap that in-distribution accuracy hides, and it motivates the LLM escalation stage. The code, data splits and results are released for reproducibility.
+Many cyber attacks still begin with someone trusting a phishing email. Detectors built on large language models (LLMs) can explain their decisions in plain language, but they are slow, costly per message, send email content to a third party, and are rarely evaluated on more than a few hundred emails. This paper takes HMS-IDS, a multi-stage intrusion detector that Saurabh \emph{et al.}\ designed to catch unknown attacks on industrial IoT devices, and rebuilds it for email. The result runs inside an existing Gmail browser extension that previously relied on an LLM alone. Stage~1 stacks four classical classifiers over Information-Gain-selected text features and hand-crafted phishing indicators. Stage~2 is the HMS-IDS cluster-labelling $k$-means (CL-$k$-means) anomaly layer, which re-examines emails that Stage~1 considers legitimate. Stage~3 escalates uncertain emails to the Gemini LLM and produces a human-readable explanation. On a stratified 70/15/15 split of \NTotal{} de-duplicated emails from the public Ling and CEAS-2008 corpora, the stacking ensemble reaches \StackAcc\% accuracy (F1 \StackFone, false-positive rate \StackFPR\%). However, when the same pipeline is trained on one corpus and tested on the other, F1 falls to \XCLStackFone{} (CEAS$\rightarrow$Ling), and the CL-$k$-means layer does not recover it. A high score on emails from the same corpus therefore says little about new phishing campaigns, and this is the reason for the LLM stage. On 100 unseen Ling emails, Gemini reaches F1 0.90 where the ensemble reaches 0.41, and in the full pipeline only 0.5\% of test emails are sent to the LLM. Our code, data splits and results are public on GitHub.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -45,36 +47,92 @@ Phishing detection, ensemble learning, stacking, $k$-means, large language model
 
 % =====================================================================
 \section{Introduction}
-Phishing emails impersonate trusted senders to steal credentials or deliver malware, and they remain a leading initial-access vector. Classical defences combine blocklists with supervised classifiers trained on labelled emails \cite{fette2007learning,abunimeh2007comparison}. More recently, LLMs have been used as zero-shot phishing detectors that also explain their verdicts \cite{koide2024chatspamdetector,heiding2024devising}.
+A phishing email pretends to come from someone the reader trusts, such as a bank, a delivery company or the IT desk of their own organisation, on the whole. The look of the trusted sender is being copied by the attacker, who writes a short, urgent message (``your account will be suspended today''). Fig.~\ref{fig:attack} is showing how a standard attack unfolds. The message reaches the inbox like any other email. If the reader clicks the link, they land on a fake login page that's sending whatever they type to the attacker. An attachment can install malware instead. With the stolen password the attacker can, more accurately, maybe read mail, move money or send new phishing emails from a real account, broadly speaking. The last point where the attack can be stopped cheaply is the moment the email is opened, before anything is clicked. What's more, this is where our detector runs.
 
-Our base paper, Pham \emph{et al.} \cite{pham2025demo}, presented an LLM-based browser extension for phishing detection. This project builds on its open-source implementation: a Chrome extension that reads the open Gmail message and uses Google's Gemini model to decide whether it is phishing \cite{cmpe209repo}. Whilst the design is attractive as all results have an explanation, there are 4 problems: each scan makes an API call over the network, the whole email is sent to a third party, the model can be tricked by text hidden in the email \cite{greshake2023indirect}, and its published evaluation used only 200 CEAS and 100 SpamAssassin emails \cite{pham2025demo}.
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  node distance=4mm and 2.6mm,
+  st/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, text width=20.5mm, minimum height=11mm, fill=white},
+  num/.style={circle, draw, fill=white, text=black, font=\tiny\bfseries, inner sep=1pt},
+  arr/.style={-{Stealth[length=1.6mm]}, thick}]
+\node[st] (a1) {Attacker copies a trusted sender (bank, IT desk)};
+\node[st, right=of a1] (a2) {Urgent email with a link or attachment reaches the inbox};
+\node[st, right=of a2, fill=black!8] (a3) {User opens the email and clicks};
+\node[st, below=7mm of a3] (a4) {Fake login page or malware};
+\node[st, left=of a4] (a5) {Password or data sent to the attacker};
+\node[st, left=of a5] (a6) {Attacker uses the account: fraud, data theft, more phishing};
+\foreach \n/\t in {a1/1,a2/2,a3/3,a4/4,a5/5,a6/6} \node[num] at (\n.north west) {\t};
+\draw[arr] (a1) -- (a2); \draw[arr] (a2) -- (a3); \draw[arr] (a3) -- (a4); \draw[arr] (a4) -- (a5); \draw[arr] (a5) -- (a6);
+\node[draw, dashed, thick, rounded corners=3pt, fit=(a3), inner sep=2.2mm, label={[font=\scriptsize\bfseries, align=center]above:HMS-PED checks here}] {};
+\end{tikzpicture}
+\caption{Steps of a phishing email attack. HMS-PED scans the email when it is opened (step 3), before the user acts on it.}
+\label{fig:attack}
+\end{figure}
 
-Our reference framework, HMS-IDS \cite{saurabh2025hmsids}, faced an analogous problem in network intrusion detection. Supervised models detect \emph{known} attacks well but miss \emph{zero-day} ones. HMS-IDS addresses this with two tiers: a stacking ensemble of four simple learners, followed by an unsupervised cluster-labelling $k$-means layer to review traffic that was deemed benign by the stacking ensemble. We have used this framework and extended it by adding an LLM layer. 
+Classic defences are combining blocklists with supervised classifiers trained on labelled emails~\cite{fette2007learning,abunimeh2007comparison}, to a significant degree; more recently, LLMs have been employed as zero-shot phishing detectors that also are explaining their verdicts~\cite{koide2024chatspamdetector,heiding2024devising}, on the whole.
+
+Our base paper, Pham \emph{et al.}~\cite{pham2025demo}, offered an LLM-based browser extension for phishing detection; this project is building on its open-source implementation -- a Chrome extension that's reading the open Gmail message and employs Google's Gemini model to decide whether it's phishing~\cite{cmpe209repo}, in many respects. Whilst the design is attractive as all findings come with an explanation, there are 4 issues -- each scan makes an API call over the network, the whole email is sent to a third party, the model can be tricked by text hidden in the email~\cite{greshake2023indirect}, broadly speaking. Also, its published check used only 200 CEAS and 100 SpamAssassin emails~\cite{pham2025demo}.
+
+Our reference framework, HMS-IDS~\cite{saurabh2025hmsids}, faced a similar obstacle in network intrusion detection; known attacks are, for all practical purposes, well detected by supervised models, but zero-day ones are missed. HMS-IDS is tackling this with two tiers, like a stacking ensemble of four uncomplicated learners, followed by an unsupervised cluster-labelling $k$-means layer to review traffic that was deemed harmless by the stacking ensemble; this framework has been employed and expanded by adding an LLM layer, broadly speaking.
 
 The contributions of this work are:
 \begin{enumerate}
-\item \textbf{HMS-PED}, an adaptation of HMS-IDS to phishing email detection. It uses Information-Gain feature selection, a stacking ensemble of NB, DT, KNN and LR, and the CL-$k$-means anomaly layer with a cluster-purity threshold $\tau$, extended with an LLM escalation stage.
-\item A reproducible evaluation on \NTotal{} emails with a fixed stratified train/validation/test split. All hyper-parameters are chosen on the validation set only.
-\item An \emph{unseen-corpus} protocol, the email analogue of zero-day evaluation, which shows that near-perfect in-distribution scores do not transfer across corpora.
-\item Integration of the full pipeline into the original browser extension, including a fix for its email-capture defect.
+\item \textbf{HMS-PED}, an adaptation of HMS-IDS to phishing email detection; it's employing Information-Gain feature selection, a stacking ensemble of NB, DT, KNN and LR, and the CL-$k$-means anomaly layer with a cluster-purity threshold $\tau$, broadened with an LLM escalation stage, in actual application.
+\item A reproducible check on 41,794 emails with a fixed stratified train/validation/test split, where all hyper-parameters are chosen on the validation set only, in actual application.
+\item An \emph{unseen-corpus} protocol, the email analogue of zero-day evaluation, which is showing that near-perfect in-distribution scores don't transfer, across the corpora, in actual application.
+\item Integration of the full pipeline into the original browser extension, including a fix for its email-capture defect, on the whole.
 \end{enumerate}
 
 % =====================================================================
 \section{Related Work}
+Work on phishing email detection falls into the three groups, which we review in turn, like standard machine learning on hand-made or text features, newer methods that are asking an LLM for a verdict, and the HMS-IDS framework that our design comes from, in real-world scenarios. Section~\ref{sec:compare} then is comparing the most pertinent studies side by side.
+
 \subsection{Machine-learning phishing and spam detection}
-Fette \emph{et al.} \cite{fette2007learning} showed that a small set of structural features (e.g., number of links, IP-based URLs, HTML content) lets a classifier detect phishing with high accuracy. Abu-Nimeh \emph{et al.} \cite{abunimeh2007comparison} compared logistic regression, trees, random forests, SVMs and neural networks on the same task and found trade-offs between false positives and false negatives across the models. Androutsopoulos \emph{et al.} \cite{androutsopoulos2000lingspam} introduced the Ling-Spam corpus used here and evaluated Naive Bayes filtering on it. Champa \emph{et al.} \cite{champa2024curated,champa2023zenodo} curated several public corpora, including Ling and CEAS-2008, into a common format, which we use directly.
+Fette \emph{et al.}~\cite{fette2007learning} showed that a small set of structural attributes (e.g., number of links, IP-based URLs, HTML content) lets a classifier detect phishing with high accuracy, broadly speaking. On one phishing dataset, Abu-Nimeh \emph{et al.}~\cite{abunimeh2007comparison} ran six classifiers, and random forest had the best F1-score but also raised the most false alerts, so the choice of model depends on which error costs more, in many respects. Champa \emph{et al.}~\cite{champa2024curated,champa2023zenodo} curated a few public corpora, covering Ling and CEAS-2008, into a common format, which we use directly. Also, Androutsopoulos \emph{et al.}~\cite{androutsopoulos2000lingspam} introduced the Ling-Spam corpus employed here and tested Naive Bayes filtering on it.
 
 \subsection{LLM-based detection}
-ChatSpamDetector \cite{koide2024chatspamdetector} prompts GPT-family models to classify emails and justify the decision. Heiding \emph{et al.} \cite{heiding2024devising} studied LLMs both for writing and for detecting phishing emails and reported LLM-based detection as promising. LLM detectors also inherit the risks of LLM-integrated applications, notably indirect prompt injection \cite{greshake2023indirect}. Pham \emph{et al.} \cite{pham2025demo} demonstrated an LLM-based browser extension that classifies the open email and explains its verdict; it is the base paper of this work. Beyond email, Rahman \emph{et al.} \cite{rahman2025grid} examine LLMs for the cybersecurity of power distribution grids, a setting close to the industrial-IoT domain of our reference framework, where reliability of and trust in model output are similar concerns to ours.
+ChatSpamDetector~\cite{koide2024chatspamdetector} prompts GPT-family models to classify emails and explain the decision. Heiding \emph{et al.}~\cite{heiding2024devising} looked at both sides -- they had LLMs write phishing messages, then asked LLMs to spot such messages, to a significant degree. And the detection results were promising. There's a risk, though. An LLM that's reading an email can (to a meaningful extent) be ordered by hidden text in that email, which is known as indirect prompt injection~\cite{greshake2023indirect}, in real-world scenarios, and our base paper is by Pham \emph{et al.}~\cite{pham2025demo}, whose extension is asking an LLM to judge the open email and explain its verdict. Rahman \emph{et al.}~\cite{rahman2025grid} are, as a practical matter, studying LLMs for protecting power distribution grids; their setting is close to the industrial IoT setting of HMS-IDS. And more, they're raising the same question we face -- how far can, in practice, an LLM's output be trusted?
 
 \subsection{The reference framework: HMS-IDS}
-Saurabh \emph{et al.} \cite{saurabh2025hmsids} proposed HMS-IDS for industrial IoT networks. After pre-processing and Information-Gain feature selection, a stacking ensemble of Decision Tree, KNN, Logistic Regression and Naive Bayes, with the best base learner as meta-learner, detects known attacks. Samples the ensemble labels \emph{normal} go to a CL-$k$-means model: clusters are labelled by majority class, and a test sample inherits the label of its nearest cluster together with a confidence equal to the cluster's purity. HMS-IDS reports 99.49\% accuracy on CIC-ToN-IoT. This work maintains this two-level hierarchy. However, we change the domain of data used (email text instead of network flows), how features are extracted, and what is considered as `unknown' threats. 
+Saurabh \emph{et al.}~\cite{saurabh2025hmsids} suggested HMS-IDS for industrial IoT networks; after pre-processing and Information-Gain feature selection, a stacking ensemble of Decision Tree, KNN, Logistic Regression and Naive Bayes, with the best base learner as meta-learner, detects known attacks. Samples the ensemble labels \emph{normal} go to a CL-$k$-means model, namely clusters are labelled by majority class, broadly speaking, and what's more, a test sample inherits the label of its nearest cluster together with a confidence equal to the cluster's purity, in many respects. HMS-IDS reports 99.49\% accuracy on CIC-ToN-IoT; this two-level hierarchy is upheld by this work, and yet, we change the area of data employed (email text instead of network flows), how features are extracted, and what's considered as `unknown' threats.
 
 % =====================================================================
-\section{Datasets}
-We use the Ling and CEAS-2008 corpora as distributed by Champa \emph{et al.} \cite{champa2023zenodo}, the same files shipped with the original extension \cite{cmpe209repo}. Label 1 denotes a phishing/malicious email and 0 a legitimate one. Subjects and bodies are whitespace-normalised, bodies are truncated to 5,000 characters, empty emails are removed, and exact duplicates of (subject, body) are dropped. This leaves \NTotal{} emails.
+\subsection{Comparison with existing work}\label{sec:compare}
+Table~\ref{tab:lit} compares eleven studies with ours. Deep models such as RCNN~\cite{fang2019themis}, LSTM~\cite{li2022lstm} and graph networks~\cite{alhogail2021gcn}, as well as feature-engineering pipelines~\cite{gualberto2020topics} and stacking ensembles~\cite{bountakas2023helphed,connolly2025ensemble}, all report accuracy or F1 close to 99\%, on the whole. None of them, though, is telling the user why an email was flagged. Our work combines the two lines, like cheap local models decide most emails, the LLM is handling only the unclear ones and writes the explanation, and we test on more than 40,000 emails, including a train-on-one-corpus, test-on-another experiment, in many respects; the LLM-based systems~\cite{heiding2024devising,koide2024chatspamdetector,pham2025demo} do give a reason, but each verdict needs a call to a cloud model, and the base paper~\cite{pham2025demo} was tested on only a few hundred emails.
 
-The data are split 70/15/15 into training, validation and test sets, stratified jointly on label and source corpus, with a fixed random seed (Table~\ref{tab:data}). The validation split is used for every tuning decision, and the test split is used once for the final numbers. This differs from HMS-IDS, which reports 10-fold cross-validation on a 70/30 split; we also report 5-fold cross-validation accuracy on the training split for comparison.
+\begin{table*}[t]
+\centering
+\caption{Comparison of phishing email detection studies}
+\label{tab:lit}
+\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}p{4.0cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{2.9cm} >{\centering\arraybackslash}p{1.2cm}}
+\toprule
+Study & Venue & Method & Input used & Best reported result & Explains verdict?\\
+\midrule
+Fang \emph{et al.} \cite{fang2019themis}, 2019 & IEEE Access & RCNN with attention (THEMIS) & Header and body, word and character level & Acc.\ 99.85\%, FPR 0.04\% & No\\
+Gualberto \emph{et al.} \cite{gualberto2020topics}, 2020 & IEEE Access & NLP features, topic models, XGBoost & Body text only & F1 99.95\% & No\\
+Alhogail and Alsabih \cite{alhogail2021gcn}, 2021 & Computers \& Security (Elsevier) & Graph convolutional network & Body text & Acc.\ 98.2\%, FPR 1.5\% & No\\
+Li \emph{et al.} \cite{li2022lstm}, 2022 & IEEE Trans.\ Big Data & LSTM with sample expansion (KNN, $k$-means) & Email text & Acc.\ about 95\% & No\\
+Valecha \emph{et al.} \cite{valecha2022persuasion}, 2022 & IEEE Trans.\ Dependable Secure Comput. & ML on gain and loss persuasion cues & Email text & Cues improve on a no-cue baseline & Partly\\
+Bountakas and Xenakis \cite{bountakas2023helphed}, 2023 & J.\ Netw.\ Comput.\ Appl.\ (Elsevier) & Stacking and soft-voting ensembles (HELPHED) & Content and text features & F1 0.9942 & No\\
+Heiding \emph{et al.} \cite{heiding2024devising}, 2024 & IEEE Access & GPT, Claude, PaLM and LLaMA judge intent & Full email in a prompt & Often finds malicious intent, at times better than humans & Yes\\
+Koide \emph{et al.} \cite{koide2024chatspamdetector}, 2024 & SecureComm & GPT-4 prompt (ChatSpamDetector) & Header and body & Acc.\ 99.70\% & Yes\\
+Pham \emph{et al.} \cite{pham2025demo}, 2025 (base paper) & IEEE SVCC & Zero-shot Gemini in a Gmail extension & Subject, body, sender & Acc.\ 90--94\% (200 CEAS), 91\% (100 SpamAssassin) & Yes\\
+Connolly and Atlam \cite{connolly2025ensemble}, 2025 & J.\ Netw.\ Comput.\ Appl.\ (Elsevier) & Stacking with hybrid feature selection & Header, body and URLs & Acc.\ 99.53\%, F1 0.9955 & No\\
+Saurabh \emph{et al.} \cite{saurabh2025hmsids}, 2025 (HMS-IDS) & Arabian J.\ Sci.\ Eng. & Stacking, then CL-$k$-means for unknown attacks & IIoT network flows & Acc.\ 99.49\% (known attacks) & No\\
+\midrule
+\textbf{HMS-PED (this work)} & -- & Stacking, CL-$k$-means, then Gemini for unclear emails & Sender, subject, body & Acc.\ 99.54\%, F1 0.9956; F1 0.36 on an unseen corpus, 0.90 with Gemini & Yes\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{Datasets}
+We use the Ling and CEAS-2008 corpora as distributed by Champa \emph{et al.}~\cite{champa2023zenodo}, the same files shipped with the original extension~\cite{cmpe209repo}, to a significant degree; subjects and bodies are whitespace-normalised, bodies are cut short to 5,000 characters, empty emails are removed, and exact copies of (subject, body) are dropped; this leaves 41,794 emails, on the whole. Label 1 means a phishing/malicious email and 0 a legitimate one.
+
+We train on 70\% of the emails and divide the rest equally between validation and test (Table~\ref{tab:data}), broadly speaking. The seed is fixed so that others can rebuild them, and all three parts have the same mix of labels and source corpora. My point is, every setting is tuned on the validation emails; so, none is chosen by looking at test results, in actual application. HMS-IDS instead reports 10-fold cross-validation on a 70/30 split, so Table~\ref{tab:main} also is listing a 5-fold score computed on our training emails.
 
 \begin{table}[t]
 \centering
@@ -85,45 +143,47 @@ The data are split 70/15/15 into training, validation and test sets, stratified 
 
 % =====================================================================
 \section{Proposed Methodology}
-\subsection{Architecture}
-Fig.~\ref{fig:arch} shows the pipeline. A browser extension extracts details of the email senders, subject line and email body. The information is then sent to a local Flask service. Stage 1 determines the likelihood the email is a phishing email. If the email is determined to be legitimate in stage 1, it is passed to stage 2. From here, if it is found to still be legitimate but is unclear, it will be passed to stage 3 where the LLM can determine the outcome. The LLM will also create the explanation that will be shown to the user.
+The section first is giving the overall design and then outlines each part -- the features (Section~\ref{sec:feat}), the three detection stages, the browser extension and the metrics employed to gauge them, in many respects.
 
-\begin{figure}[t]
+\subsection{Architecture}
+Fig.~\ref{fig:arch} is showing the pipeline. A browser extension pulls details of the email senders, subject line and email body. The information is then sent to a local Flask service. Stage 1 is determining the likelihood the email is a phishing email. If the email is determined to be legitimate in stage 1, it's passed to stage 2. From here, if it's found to still be legitimate but is unclear, it will be passed to stage 3 where the LLM can figure out the outcome. The LLM will also create the explanation that will be shown to the user.
+
+\begin{figure*}[t]
 \centering
 \begin{tikzpicture}[
-  node distance=3.2mm and 4mm,
-  box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=6mm, text width=27mm, fill=white},
-  dec/.style={draw, diamond, aspect=2.2, align=center, font=\scriptsize, inner sep=0.5pt, fill=white},
-  res/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=5mm, text width=15mm},
-  arr/.style={-{Stealth[length=1.6mm]}, thin}]
+  node distance=6mm,
+  box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=15mm, text width=19mm, fill=white},
+  dec/.style={draw, diamond, aspect=1.6, align=center, font=\small, inner sep=0.5pt, fill=white},
+  res/.style={draw, rounded corners=2pt, align=center, font=\small\bfseries, minimum height=9mm, text width=19mm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick},
+  lab/.style={font=\footnotesize, fill=white, inner sep=1pt}]
 \node[box] (in) {Gmail email\\(sender, subject, body)};
-\node[box, below=of in] (pre) {Pre-processing \& features\\TF-IDF + IG top-$k$ + 9 indicators};
-\node[box, below=of pre, fill=blue!6] (s1) {\textbf{Stage 1}: stacking ensemble\\NB, DT, KNN, LR $\rightarrow$ LR meta};
-\node[dec, below=of s1] (d1) {$p \ge 0.5$?};
-\node[box, below=7mm of d1, fill=orange!8] (s2) {\textbf{Stage 2}: CL-$k$-means\\nearest cluster, purity $\ge\tau$?};
-\node[box, below=of s2, fill=green!7] (s3) {\textbf{Stage 3}: Gemini LLM\\if $p\ge p_{low}$ (uncertain)};
-\node[res, right=6mm of d1, fill=red!8] (ph) {Phishing};
-\node[res, below=of s3, fill=green!10] (lg) {Legitimate};
-\draw[arr] (in) -- (pre);
-\draw[arr] (pre) -- (s1);
-\draw[arr] (s1) -- (d1);
-\draw[arr] (d1) -- node[above, font=\tiny] {yes} (ph);
-\draw[arr] (d1) -- node[right, font=\tiny] {no} (s2);
-\draw[arr] (s2.east) -| node[pos=0.25, above, font=\tiny] {phishing cluster} (ph.south);
-\draw[arr] (s2) -- (s3);
-\draw[arr] (s3.east) -| ([xshift=4mm]ph.south east) -- (ph.east);
-\draw[arr] (s3) -- (lg);
+\node[box, right=of in] (pre) {Features\\TF-IDF, IG top-$k$, 9 indicators};
+\node[box, right=of pre, fill=black!6] (s1) {\textbf{Stage 1}\\Stacking: NB, DT, KNN, LR $\rightarrow$ LR};
+\node[dec, right=of s1] (d1) {$p\ge0.5$?};
+\node[box, right=of d1, fill=black!6] (s2) {\textbf{Stage 2}\\CL-$k$-means: nearest cluster, purity $\ge\tau$?};
+\node[box, right=of s2, fill=black!6] (s3) {\textbf{Stage 3}\\Gemini LLM, only if $p\ge p_{low}$};
+\node[res, right=of s3] (lg) {Legitimate};
+\node[res, above=12mm of s2, fill=black!15] (ph) {Phishing};
+\draw[arr] (in) -- (pre); \draw[arr] (pre) -- (s1); \draw[arr] (s1) -- (d1);
+\draw[arr] (d1) -- node[lab, below=1mm] {no} (s2);
+\draw[arr] (s2) -- node[lab, below=1mm] {no} (s3);
+\draw[arr] (s3) -- node[lab, below=1mm] {no} (lg);
+\draw[arr] (d1.north) |- node[lab, pos=0.25, left] {yes} (ph.west);
+\draw[arr] (s2.north) -- node[lab, right] {yes} (ph.south);
+\draw[arr] (s3.north) |- node[lab, pos=0.25, right] {LLM says phishing} (ph.east);
+\node[font=\footnotesize, below=2mm of s3, text width=22mm, align=center] {also writes the explanation shown to the user};
 \end{tikzpicture}
-\caption{HMS-PED pipeline. Stages 1--2 follow HMS-IDS \cite{saurabh2025hmsids}; Stage 3 and the explanation reuse the LLM prompt of the original extension \cite{cmpe209repo}.}
+\caption{HMS-PED pipeline. Stages 1 and 2 follow HMS-IDS \cite{saurabh2025hmsids}; Stage 3 reuses the LLM prompt of the original extension \cite{cmpe209repo}. Most emails are decided by the local Stages 1 and 2, and only unclear ones reach the LLM.}
 \label{fig:arch}
-\end{figure}
+\end{figure*}
 
-\subsection{Feature engineering}
-Subject and body are concatenated and represented by TF-IDF weights \cite{salton1988term} over word unigrams and bigrams (minimum document frequency 3, at most 30,000 terms, sublinear term frequency). As in HMS-IDS, features are ranked by Information Gain (IG) \cite{yang1997comparative}. For target $Y$ and the binary presence $X_t$ of term $t$,
+\subsection{Feature engineering}\label{sec:feat}
+Subject and body are concatenated and represented by TF-IDF weights~\cite{salton1988term} over word unigrams and bigrams (minimum document frequency 3, at most 30,000 terms, sublinear term frequency), in actual application; as in HMS-IDS, attributes are ranked by Information Gain (IG)~\cite{yang1997comparative}. For target $Y$ and the binary presence $X_t$ of term $t$,
 \begin{equation}
 IG(Y;X_t) = H(Y) - \sum_{v\in\{0,1\}} P(X_t{=}v)\,H(Y\mid X_t{=}v),
 \end{equation}
-where $H$ is Shannon entropy. The number of retained terms $k\in\{1000,3000,5000\}$ is chosen on the validation split, giving $k=\IGk$. Nine hand-crafted indicators are appended, scaled to $[0,1]$: number of URLs, URL presence, URLs with raw IP addresses, exclamation marks, upper-case ratio of body and subject, currency symbols, log body length, and occurrences of urgency or credential words (e.g., \emph{verify}, \emph{suspend}, \emph{password}). The final vector has \NFeat{} dimensions. Fig.~\ref{fig:ig} lists the highest-IG terms. They are not phishing cues but markers of the legitimate mailing-list discussions in CEAS (\emph{wrote}, \emph{re}, \emph{mailing list}) and common function words. Most of the discriminative signal therefore comes from what legitimate email in this corpus looks like, which anticipates the generalisation problem in Section~\ref{sec:cross}.
+where $H$ is Shannon entropy. To choose the number of kept terms $k$, we tried $k=1000$, 3000 and 5000 and trained a Logistic Regression model on each. Its validation F1 rose from 0.9806 to 0.9923 and 0.9938, so we use $k=5000$ (Table~\ref{tab:tuning}). Larger values weren't tried because training time grows with $k$ while the gain from 3000 to 5000 was already small. Nine hand-crafted indicators are appended, scaled to $[0,1]$: number of URLs, URL presence, URLs with raw IP addresses, exclamation marks, upper-case ratio of body and subject, currency symbols, log body length, and occurrences of urgency or credential words (e.g., \emph{confirm}, \emph{suspend}, \emph{password}). The final vector has 5,009 dimensions. Fig.~\ref{fig:ig} lists the highest-IG terms. None of them is a representative phishing word. Most come from the legitimate mailing-list discussions in CEAS (\emph{wrote}, \emph{re}, \emph{mailing list}), and the rest are widespread function words. In other words, the models mainly learn what a legitimate CEAS email looks like, which is why their scores drop on a distinct corpus (Section~\ref{sec:cross}).
 
 \begin{figure}[t]
 \centering
@@ -132,29 +192,51 @@ where $H$ is Shannon entropy. The number of retained terms $k\in\{1000,3000,5000
 \label{fig:ig}
 \end{figure}
 
+\begin{table}[t]
+\centering
+\caption{Settings chosen on the validation split}
+\label{tab:tuning}
+\footnotesize
+\begin{tabular}{lll}
+\toprule
+Setting & Values tried & Chosen (val.\ F1)\\
+\midrule
+IG terms $k$ & 1000, 3000, 5000 & 5000 (0.9938)\\
+NB smoothing $\alpha$ & 0.01, 0.1, 1 & 0.01 (0.9146)\\
+DT max.\ depth & 20, 40, none & 40 (0.9816)\\
+KNN neighbours & 3, 5, 11 & 3 (0.8735)\\
+LR inverse reg.\ $C$ & 1, 10, 100 & 100 (0.9943)\\
+CL-$k$-means clusters & 50, 100, 200, 400 & 400 (0.9771)\\
+Purity threshold $\tau$ & 0.6--1.0 & 1.0 (0.9950)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \subsection{Stage 1: stacking ensemble}
-Following HMS-IDS, four base learners are trained: multinomial Naive Bayes, Decision Tree, KNN (cosine distance) and Logistic Regression. Each one's hyper-parameters (smoothing $\alpha$, maximum depth, number of neighbours, inverse regularisation $C$) are chosen on the validation split. The tuned learners are combined by stacking \cite{wolpert1992stacked}. Out-of-fold class probabilities from 5-fold cross-validation train a meta-learner. As in HMS-IDS, the meta-learner is the algorithm of the best base learner on validation, which here is \MetaLearner. All models use scikit-learn \cite{pedregosa2011sklearn}.
+Following HMS-IDS, four base learners are trained, such as multinomial Naive Bayes, Decision Tree, KNN (cosine distance) and Logistic Regression, in many respects. Each one's hyper-parameters (smoothing $\alpha$, maximum depth, number of neighbours, inverse regularisation $C$) are chosen on the validation split; indeed, the tuned learners are combined by stacking~\cite{wolpert1992stacked}. In fact, out-of-fold class probabilities from 5-fold cross-validation train a meta-learner. As in HMS-IDS, the meta-learner is the algorithm of the best base learner on validation, which here's Logistic Regression, in actual application; all models are using scikit-learn~\cite{pedregosa2011sklearn}.
 
 \subsection{Stage 2: CL-$k$-means anomaly layer}
-Emails are embedded with truncated SVD (100 components) of the Stage~1 features and L2-normalised. Mini-batch $k$-means \cite{sculley2010webscale} partitions the training emails into $k$ clusters. Each cluster $C_j$ receives the majority label $M_j$ and the HMS-IDS confidence (purity)
+Emails are, by design, embedded with truncated SVD (100 components) of the Stage~1 features and L2-normalised, in many respects. Mini-batch $k$-means~\cite{sculley2010webscale} partitions the training emails into $k$ clusters. Each cluster $C_j$ receives the majority label $M_j$ and the HMS-IDS confidence (purity)
 \begin{equation}
 \mathrm{conf}(C_j)=\frac{|\{x\in C_j : y(x)=M_j\}|}{|C_j|}.
 \end{equation}
-An email that Stage~1 labels legitimate is re-labelled phishing if its nearest cluster has $M_j=1$ and $\mathrm{conf}(C_j)\ge\tau$. Here we add the threshold $\tau$ to the HMS-IDS rule. The cluster count $k\in\{50,100,200,400\}$ is chosen by the stand-alone validation F1 of CL-$k$-means ($k=\CLKk$), and $\tau$ by the validation F1 of the full hybrid ($\tau=\CLKtau$).
+An email that Stage~1 labels legitimate is re-labelled phishing if its nearest cluster has $M_j=1$ and $\mathrm{conf}(C_j)\ge\tau$, on the whole; in fact, the cluster count $k\in\{50,100,200,400\}$ is chosen by the stand-alone validation F1 of CL-$k$-means ($k=400$), and $\tau$ by the validation F1 of the full hybrid ($\tau=1.0$), broadly speaking. Here we add the threshold $\tau$ to the HMS-IDS rule.
 
 \subsection{Stage 3: LLM escalation and explanation}
-Emails that remain legitimate but have a Stage~1 phishing probability $p\ge p_{low}$ (default 0.05) are sent to Gemini \cite{gemini2023} with the zero-shot prompt of the original extension \cite{cmpe209repo}. The prompt asks for a JSON answer with an \texttt{is\_phishing} flag and a short explanation. A phishing verdict from the LLM overrides the legitimate label. Confident decisions never wait for an API call, and only uncertain emails leave the user's machine for classification.
+Emails that remain legitimate but have a Stage~1 phishing probability $p\ge p_{low}$ (default 0.05) are sent to Gemini~\cite{gemini2023} with the zero-shot prompt of the original extension~\cite{cmpe209repo}. The prompt is asking the model two things: is the email phishing (yes or no), and why. Only uncertain emails leave the user's machine for classification. If the LLM says ``phishing'', the email is, in effect, flagged even though stages 1 and 2 let it through. Plain and simple, the answer comes back in a fixed format so that the extension can read it, and confident decisions never wait for an API call.
 
 \subsection{Browser-extension integration}\label{sec:ext}
-Rather than requesting the open email via an event listener that listens for changes to the Gmail page, we request it directly from the content script when the popup opens. We have created a new endpoint at \texttt{/api/hybrid-scan}, which runs stages 1-3 and returns the verdict, the chance of phishing and the stage at which the verdict was decided. The original LLM only endpoint has been retained.
+In the original extension the popup only received the email when the Gmail page changed, so it often stayed on ``Loading email'', to a significant degree; in fact, we changed it so that the popup is asking for the open email as soon as it opens, in real-world scenarios. The local server is getting a new route, \texttt{/api/hybrid-scan}, that's running Stages 1 to 3 and returns three things, namely the verdict, the phishing probability and the stage that decided; indeed, the original LLM-only route is kept for comparison.
 
 \subsection{Evaluation metrics}
-We report accuracy, precision, recall, F1, and the false-positive rate $\mathrm{FPR}=FP/(FP+TN)$, with phishing as the positive class. The FPR matters because a flagged legitimate email erodes user trust.
+Phishing counts as the positive class. Besides accuracy, precision, recall and F1, we track the share of legitimate emails that are flagged by mistake, $\mathrm{FPR}=FP/(FP+TN)$; this number matters, because each false alarm is making users trust the tool less, broadly speaking.
 
 % =====================================================================
 \section{Results and Discussion}
+We report findings in five parts, including performance on the held-out test split, how stable those numbers are, the effect of the purity threshold $\tau$, the unseen-corpus experiment that's imitating new phishing campaigns, and the LLM stage, broadly speaking; in fact, run times close the section.
+
 \subsection{In-distribution performance}
-Table~\ref{tab:main} and Fig.~\ref{fig:metrics} give test-split results. Logistic Regression is the strongest single learner (\LRAcc\% accuracy), and stacking improves it slightly to \StackAcc\% (F1 \StackFone). Stacking misses \StackFN{} phishing emails and raises \StackFP{} false alarms out of \NTest{}. KNN performs the worst. It has almost perfect recall but very high FPR. This is likely due to a large portion of dense engineered features causing cosine similarity to be dominating in an overall sparse feature space. Whilst NB had the lowest performance in HMS-IDS, NB has very low FPR but the lowest recall.
+Table~\ref{tab:main} and Fig.~\ref{fig:metrics} give the test-split results. Logistic Regression is the strongest single learner (99.51\% accuracy), and what's more, stacking is raising it slightly to 99.54\% (F1 0.9956). Stacking misses 15 phishing emails and raises 14 false alerts out of 6,270. KNN is running the worst; it has almost perfect recall but very high FPR; this is likely due to a large portion of dense engineered attributes causing cosine similarity to be dominating in an overall sparse feature space, in many respects. Whilst NB performed the worst in HMS-IDS, here NB has very low FPR but the lowest recall, in actual application.
 
 \begin{table}[t]
 \centering
@@ -163,14 +245,14 @@ Table~\ref{tab:main} and Fig.~\ref{fig:metrics} give test-split results. Logisti
 \resizebox{\columnwidth}{!}{\input{table_stage1}}
 \end{table}
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\includegraphics[width=\columnwidth]{fig_metrics}
-\caption{Test metrics per model. The axis is zoomed because the dot plot has no baseline.}
+\includegraphics[width=0.85\textwidth]{fig_metrics}
+\caption{Test metrics per model. The vertical axis starts at 0.70 so that small differences are visible; exact values are in Table~\ref{tab:main}.}
 \label{fig:metrics}
-\end{figure}
+\end{figure*}
 
-With the validation-selected $\tau=\CLKtau$, the hybrid achieves \HybAcc\% accuracy (F1 \HybFone). This is essentially the same as Stage~1: the anomaly layer re-labels \StageTwoFlips{} emails as phishing, of which \StageTwoCorrect{} actually are, while Stage~1 had missed \StageOneMissed. If stage~1 is already at close to its maximum, adding a second unsupervised level gives little improvement. This also fits with HMS-IDS where improvements are also due to unknown attack scenario. Fig.~\ref{fig:cm} shows the confusion matrices.
+With the validation-selected $\tau=1.0$, 99.51\% accuracy (F1 0.9953) is being reached by the hybrid; this is basically the same as Stage 1 -- the anomaly layer re-labels 2 emails as phishing, of which 0 actually are, in many respects, while stage 1 had missed 15. If stage 1 is already at close to its maximum, adding a second unsupervised level sharpens little, which also is fitting with HMS-IDS where enhancements are also due to unknown attack scenario, broadly speaking; Fig.~\ref{fig:cm} is showing the confusion matrices.
 
 \begin{figure}[t]
 \centering
@@ -179,8 +261,11 @@ With the validation-selected $\tau=\CLKtau$, the hybrid achieves \HybAcc\% accur
 \label{fig:cm}
 \end{figure}
 
+\subsection{How stable are these numbers?}
+A single test score can be lucky. We therefore resampled the 6,270 test emails with replacement 2,000 times and recomputed every metric, on the whole; in fact, the ranking of the weaker learners (KNN at 83.8\%, NB at 91.9\%) is clearly separated from the rest, in many respects. The 95\% intervals are narrow, such as stacking accuracy lies between 99.36\% and 99.70\% (F1 0.9940--0.9971), and the hybrid between 99.33\% and 99.67\%; in fact, the interval for Logistic Regression alone (99.33\%-99.68\%) overlaps almost completely with that of stacking. A McNemar test on the emails where the two disagree (4 won by stacking, 2 by Logistic Regression) is giving $p=0.69$, so the gain from stacking isn't statistically significant on this split.
+
 \subsection{Effect of the purity threshold $\tau$}
-Table~\ref{tab:tau} shows the security/usability trade-off controlled by $\tau$. Lowering $\tau$ to 0.8 raises in-distribution recall to \TauEightRec{} (\TauEightFN{} missed phishing emails) at the cost of an FPR of \TauEightFPR\%. An organisation that prefers to over-flag could choose this operating point; a personal inbox would keep a strict $\tau$.
+Lowering $\tau$ to 0.8 raises in-distribution recall to 0.9988 (4 missed phishing emails) at the cost of an FPR of 1.15\%; this operating point could be chosen by an organisation that prefers to over-flag, while a strict $\tau$ would be kept by a personal inbox, in real-world scenarios. Table~\ref{tab:tau} is showing the security/usability trade-off controlled by $\tau$.
 
 \begin{table}[t]
 \centering
@@ -190,7 +275,7 @@ Table~\ref{tab:tau} shows the security/usability trade-off controlled by $\tau$.
 \end{table}
 
 \subsection{Unseen-corpus (zero-day-style) evaluation}\label{sec:cross}
-In order to simulate new phishing attacks, we train our model on a different corpus than it is tested on. We use the same hyper-parameters (Table~\ref{tab:cross}, Fig.~\ref{fig:cross}). The results change sharply. Trained on \XCLNtrain{} CEAS emails and tested on all \XCLNtest{} Ling emails, the stacking ensemble's F1 drops from \StackFone{} to \XCLStackFone, with recall \XCLStackRec{}. Its accuracy of \XCLStackAcc\% is barely above the \LingMajority\% obtained by labelling every Ling email legitimate. The CL-$k$-means layer does not recover the loss (hybrid F1 \XCLHybFone): clusters learned on CEAS do not describe Ling's vocabulary. In the reverse direction, trained on only \XLCNtrain{} Ling emails, the models also degrade (stacking F1 \XLCStackFone). Here the anomaly layer does recover a small number of missed phishing emails (hybrid recall \XLCHybRec{} vs.\ \XLCStackRec{}), and CL-$k$-means on its own (F1 \XLCCLKFone) outperforms the stacking ensemble. This suggests that cluster information can be better transferred than decision boundaries in situations where there is little training data. 
+To simulate new phishing attacks, we train our model on a different corpus from the one it's tested on and use the same hyper-parameters (Table~\ref{tab:cross}, Fig.~\ref{fig:cross}), to a significant degree; indeed, the findings are changing sharply. Trained on 27,254 CEAS emails and tested on all 2,858 Ling emails, the stacking ensemble's F1 is dropping from 0.9956 to 0.3647, with recall 0.2626, broadly speaking; and its accuracy of 85.37\% is barely above the 84.01\% obtained by labelling every Ling email legitimate. The CL-$k$-means layer doesn't recover the loss (hybrid F1 0.2898): clusters learned on CEAS don't describe Ling's vocabulary; in the reverse direction, trained on only 2,001 Ling emails, the models also are degrading (stacking F1 0.7920). Here the anomaly layer does recover a small number of missed phishing emails (hybrid recall 0.8755 vs.\ 0.8712), and CL-$k$-means on its own (F1 0.8367) outperforms the stacking ensemble; this indicates cluster information can be better transferred than decision boundaries in situations where there's little training data.
 
 \begin{table}[t]
 \centering
@@ -201,49 +286,57 @@ In order to simulate new phishing attacks, we train our model on a different cor
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{fig_cross_corpus}
+\includegraphics[width=0.9\columnwidth]{fig_cross_corpus}
 \caption{F1 on the unseen corpus for both transfer directions.}
 \label{fig:cross}
 \end{figure}
 
-This gap constitutes the main finding of our study. Learners based on bag-of-words will have learned the vocabulary used in the campaigns in the training set. This means that receiving a high in-distribution score of 99\% tells us nothing about how they would perform on the next campaign. For text-based detectors, a near-perfect in-distribution score should therefore be complemented by a cross-corpus evaluation. This gap also provides motivation for Stage~3. As the LLM does not receive any corpus specific training, the errors it makes are not specific to the vocabulary of the training corpus. Section~\ref{sec:llm} tests whether this holds in practice.
+This gap makes up the principal finding of our study. Learners based on bag-of-words will have learned the vocabulary used in the campaigns in the training set; this means that receiving a high in-distribution score of 99\% tells us nothing about how they would perform on the next campaign, on the whole; indeed, a near-perfect in-distribution score should therefore be complemented by a cross-corpus evaluation for text-based detectors; this gap also motivates Stage 3, to a significant degree. As the LLM doesn't receive any corpus specific training, the errors it's making aren't specific to the vocabulary of the training corpus; Section~\ref{sec:llm} tests this.
 
 \subsection{LLM stage}\label{sec:llm}
-\ifnum\HaveGemini=1
-Table~\ref{tab:llm} reports the Gemini (\GemModel) results.
+We ran the three planned experiments with Gemini 3.5 Flash-Lite and the zero-shot prompt of the original extension~\cite{cmpe209repo}. The base paper used Gemini 2.0 Flash, but that model and Gemini 2.5 Flash are no longer offered to new API keys. Table~\ref{tab:llm} gives the results.
+
+On 100 balanced test emails, Gemini reached 96.0\% accuracy (F1 0.9592, 3 missed phishing emails and 1 false alarm), while the stacking ensemble classified 100 of the same 100 correctly. On emails that look like its training data, the trained ensemble is therefore the stronger detector.
+
+The picture changes on the unseen corpus. On 100 balanced Ling emails, the ensemble trained only on CEAS reached F1 0.4062 (recall 0.2600), whereas Gemini reached F1 0.9011 (recall 0.8200). Flagging an email when either of the two says phishing gives F1 0.9032. Because Gemini was not trained on either corpus, its errors do not follow the training vocabulary, and it recovers much of the gap described in Section~\ref{sec:cross}.
+
+In the full pipeline, 33 of the 6,270 test emails (0.5\%) fell in the uncertain band and were sent to Gemini. It flagged 8 of them, 6 correctly, which moved test F1 from 0.9956 to 0.9962 and FPR from 0.0047 to 0.0054. Every other email was decided locally.
+
+One of the 233 Gemini answers could not be read and was counted as legitimate. The Gemini samples hold only 100 emails each, so these figures carry wider uncertainty than the ensemble results, and the model version can change over time.
+
 \begin{table}[t]
 \centering
-\caption{LLM (Gemini) zero-shot results compared with the ensemble on the same emails}
+\caption{LLM stage: Gemini 3.5 Flash-Lite compared with the ensemble on the same emails}
 \label{tab:llm}
 \resizebox{\columnwidth}{!}{\input{table_gemini}}
 \end{table}
 
-\else
-Stage~3 is implemented and runs in the extension (Section~\ref{sec:ext}); however, we do not yet quantify this. We plan three experiments. 1) Compare Gemini to the ensemble in terms of zero shot accuracy on a balanced test set of emails. 2) Compare Gemini to the CEAS trained ensemble on the Ling emails (where Stages~1--2 fail). 3) Evaluate the three stage process on the test set, where only uncertain emails are escalated. Scripts and cached responses are available in the released code. Results will be presented in the updated version. Any claims that the LLM closes the generalisation gap remain hypotheses at this point.
-\fi
 
 \subsection{Run time}
-Fig.~\ref{fig:time} reports training and inference time on a 2-core CPU. Stacking trains in \StackTrainTime{}~s and classifies the whole test split in \StackTestTime{}~s. Most of that time is spent by its KNN member, which compares every email with the whole training set; the other learners take a fraction of a second. This is one of the reasons Stage~3 is called only for uncertain emails.
+Fig.~\ref{fig:time} reports training and inference time on a 2-core CPU. Stacking trains in 72.6~s and classifies the whole test split in 5.4~s. Most of that time is spent by its KNN member, which checks every email with the whole training set; the other learners take a fraction of a second. This is one of the reasons Stage~3 is called only for uncertain emails.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\columnwidth]{fig_time}
+\includegraphics[width=0.93\columnwidth]{fig_time}
 \caption{Training and testing time per base learner (test split, 2-core CPU).}
 \label{fig:time}
 \end{figure}
 
 % =====================================================================
 \section{Limitations and Future Work}
-Both corpora are quite dated (Ling-Spam was created in 2000, CEAS in 2008). Many of the samples in the 'phishing' class are actually spam samples. This means that the absolute numbers may not reflect current threats. Finally, exact duplicates are removed, meaning that near duplicates can still exist and potentially inflate performance on in-distribution data. The LLM stage inherits prompt-injection risk \cite{greshake2023indirect}, and its verdicts depend on a model version that the provider can change or retire. Future work will add recent phishing corpora (e.g., the other datasets in \cite{champa2023zenodo}), use URL and email-header features, test lightweight local LLMs so that email content stays on the device, and update the clusters as new campaigns appear, as proposed by HMS-IDS.
+Both corpora are quite dated (Ling-Spam was created in 2000, CEAS in 2008); indeed, many of the samples in the `phishing' class are actually spam samples; this means that the absolute numbers may (in practice) not reflect current threats, on the whole. Exact copies are removed, meaning that near copies can still exist and potentially inflate performance on in-distribution data, in actual application; the LLM stage inherits prompt-injection risk~\cite{greshake2023indirect}. And its verdicts hinge on a model version that the provider can (to some degree) change or retire. Future work will add recent phishing corpora (e.g., the other datasets in~\cite{champa2023zenodo}), use URL and email-header attributes, test lightweight local LLMs so that email content stays on the device, and update the clusters as new campaigns are appearing, as put forward by HMS-IDS.
 
 % =====================================================================
 \section{Conclusion}
-We adapted the HMS-IDS two-tier architecture of a stacking ensemble followed by a cluster-labelling $k$-means anomaly layer from industrial-IoT intrusion detection to phishing email detection. We extended our algorithm with LLM escalation and implemented it in a Gmail browser extension. The ensemble achieved almost perfect performance in distribution (\StackAcc\% accuracy). Under an unseen-corpus protocol, however, its F1 drops to \XCLStackFone. The unsupervised layer does not help close the gap. This shows that the most important thing when assessing a phishing detection system is to report the gap. To see how well the LLM layer helps close this, we can calculate it.
+We adapted the HMS-IDS two-tier architecture of a stacking ensemble followed by a cluster-labelling $k$-means anomaly layer from industrial-IoT intrusion detection to phishing email detection, extended our algorithm with LLM escalation and applied it in a Gmail browser extension, broadly speaking; almost perfect performance in distribution was hit by the ensemble (99.54\% accuracy). Under an unseen-corpus protocol, though, its F1 is dropping to 0.3647; the unsupervised layer doesn't help close the gap. Text-based detectors should therefore always be tested on a corpus they weren't trained on, and not only on a random split, in actual application, and on the unseen Ling emails the Gemini stage raises F1 from 0.41 to 0.90, so the LLM layer closes most of this gap while only 0.5\% of test emails are sent to it. The next step is to test it on recent phishing campaigns.
+
+\section*{Code Availability}
+The code, data splits, trained-model scripts and results are available at \url{https://github.com/sumhmer/HMS-PED-Phishing-Detection} \cite{hmsped2026repo}.
 
 \section*{Acknowledgment}
-We thank Dr. Kumar Saurabh, Bennett University, for his guidance throughout this work.
+Throughout this work, Dr. Kumar Saurabh, Bennett University, is thanked for his guidance.
 
-The browser extension and Gemini prompt build on the open-source CMPE209FinalProject by E.~Pham, T.~Bui and H.~Chen \cite{cmpe209repo}. The datasets were curated by Champa \emph{et al.} \cite{champa2023zenodo}.
+The browser extension and Gemini prompt build on the open-source CMPE209FinalProject by E.~Pham, T.~Bui and H.~Chen~\cite{cmpe209repo}, on the whole; in fact, the datasets were curated by Champa \emph{et al.}~\cite{champa2023zenodo}.
 
 
 \bibliographystyle{IEEEtran}
