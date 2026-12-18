@@ -38,6 +38,15 @@ extends the base paper's LLM-only Gmail extension:
 **0.3647** (CEAS → Ling) and **0.7920** (Ling → CEAS). Near-perfect in-distribution accuracy does not
 transfer to unseen phishing campaigns, which is the main finding of the paper. Full numbers are in `results/`.
 
+## Revised paper (December 2026)
+
+- **IEEE double-column version:** `paper/` (LaTeX source for Overleaf) and `paper/HMS-PED_draft_paper.pdf`.
+- **Springer single-column version (LNCS):** `paper_springer/` (LaTeX source) and `paper_springer/HMS-PED_Springer_paper.pdf`.
+- **Robustness check (Section V-B):** `python src/robustness.py` writes 95% bootstrap confidence intervals and a McNemar test to `results/robustness_results.json`.
+- **Print-friendly figures:** `python src/make_figures_bw.py` redraws every chart in black and white with hatch patterns.
+- **LLM stage results (Section V-E):** `results/gemini_results.json`, produced by `src/gemini_eval.py` with the model `gemini-3.5-flash-lite`
+  (Gemini 2.0/2.5 Flash are no longer available to new API keys).
+
 ## Repository layout
 
 ```

@@ -1,0 +1,117 @@
+{
+  "standalone": {
+    "model": "gemini-3.5-flash-lite",
+    "n": 100,
+    "gemini": {
+      "accuracy": 0.96,
+      "precision": 0.9792,
+      "recall": 0.94,
+      "f1": 0.9592,
+      "fpr": 0.02,
+      "tp": 47,
+      "fp": 1,
+      "tn": 49,
+      "fn": 3
+    },
+    "stacking_same_emails": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0,
+      "tp": 50,
+      "fp": 0,
+      "tn": 50,
+      "fn": 0
+    },
+    "hybrid_clkmeans_same_emails": {
+      "accuracy": 1.0,
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1": 1.0,
+      "fpr": 0.0,
+      "tp": 50,
+      "fp": 0,
+      "tn": 50,
+      "fn": 0
+    }
+  },
+  "cross": {
+    "model": "gemini-3.5-flash-lite",
+    "n": 100,
+    "direction": "CEAS -> Ling",
+    "gemini": {
+      "accuracy": 0.91,
+      "precision": 1.0,
+      "recall": 0.82,
+      "f1": 0.9011,
+      "fpr": 0.0,
+      "tp": 41,
+      "fp": 0,
+      "tn": 50,
+      "fn": 9
+    },
+    "stacking_same_emails": {
+      "accuracy": 0.62,
+      "precision": 0.9286,
+      "recall": 0.26,
+      "f1": 0.4062,
+      "fpr": 0.02,
+      "tp": 13,
+      "fp": 1,
+      "tn": 49,
+      "fn": 37
+    },
+    "hybrid_clkmeans_same_emails": {
+      "accuracy": 0.59,
+      "precision": 0.7368,
+      "recall": 0.28,
+      "f1": 0.4058,
+      "fpr": 0.1,
+      "tp": 14,
+      "fp": 5,
+      "tn": 45,
+      "fn": 36
+    },
+    "stacking_or_gemini_same_emails": {
+      "accuracy": 0.91,
+      "precision": 0.9767,
+      "recall": 0.84,
+      "f1": 0.9032,
+      "fpr": 0.02,
+      "tp": 42,
+      "fp": 1,
+      "tn": 49,
+      "fn": 8
+    }
+  },
+  "hybrid": {
+    "model": "gemini-3.5-flash-lite",
+    "band_low": 0.05,
+    "n_sent_to_llm": 33,
+    "stage1_stacking": {
+      "accuracy": 0.9954,
+      "precision": 0.9958,
+      "recall": 0.9955,
+      "f1": 0.9956,
+      "fpr": 0.0047,
+      "tp": 3305,
+      "fp": 14,
+      "tn": 2936,
+      "fn": 15
+    },
+    "hybrid_stacking_plus_gemini": {
+      "accuracy": 0.996,
+      "precision": 0.9952,
+      "recall": 0.9973,
+      "f1": 0.9962,
+      "fpr": 0.0054,
+      "tp": 3311,
+      "fp": 16,
+      "tn": 2934,
+      "fn": 9
+    },
+    "llm_flips": 8,
+    "llm_correct_flips": 6
+  }
+}

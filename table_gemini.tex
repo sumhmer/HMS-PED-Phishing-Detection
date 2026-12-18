@@ -1,0 +1,13 @@
+\begin{tabular}{lccccc}
+\toprule
+Setting & Acc. & Prec. & Rec. & F1 & FPR\\
+\midrule
+Gemini, 100 test emails & 0.9600 & 0.9792 & 0.9400 & 0.9592 & 0.0200\\
+Stacking, same 100 emails & 1.0000 & 1.0000 & 1.0000 & 1.0000 & 0.0000\\
+Gemini, 100 Ling emails & 0.9100 & 1.0000 & 0.8200 & 0.9011 & 0.0000\\
+CEAS-trained stacking, same Ling emails & 0.6200 & 0.9286 & 0.2600 & 0.4062 & 0.0200\\
+Stacking OR Gemini, same Ling emails & 0.9100 & 0.9767 & 0.8400 & 0.9032 & 0.0200\\
+Stage 1 only, full test split & 0.9954 & 0.9958 & 0.9955 & 0.9956 & 0.0047\\
+Stage 1 + Gemini, full test split & 0.9960 & 0.9952 & 0.9973 & 0.9962 & 0.0054\\
+\bottomrule
+\end{tabular}
